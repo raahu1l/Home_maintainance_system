@@ -1,12 +1,35 @@
-
 import { useEffect, useState } from "react";
 
 import {
     getAllRequests,
+    getRequestById,
     deleteRequest,
     deleteManyRequests,
     updateRequest
 } from "../services/requestService";
+
+const TABLE_FIELDS = [
+    { key: "customerName", label: "Customer" },
+    { key: "serviceType", label: "Service" },
+    { key: "requestDate", label: "Date Requested" },
+    { key: "technician", label: "Technician" },
+    { key: "estimatedCost", label: "Estimated Cost" },
+    { key: "status", label: "Status" },
+    { key: "createdAt", label: "Created At" }
+];
+
+const DEFAULT_VISIBLE_FIELDS = [
+    "customerName",
+    "serviceType",
+    "requestDate",
+    "technician",
+    "estimatedCost",
+    "status"
+];
+
+function formatDate(value) {
+    return value ? new Date(value).toLocaleDateString() : "Not available";
+}
 
 function RequestTable({ pendingOnly = false, onDataChange }) {
     const [requests, setRequests] = useState([]);
@@ -35,66 +58,69 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
         order: "desc"
     });
 
+    const [visibleFields, setVisibleFields] = useState(DEFAULT_VISIBLE_FIELDS);
+    const [showFieldPicker, setShowFieldPicker] = useState(false);
+
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
-    // Fields required by the table and request details popup.
-    // This also demonstrates MongoDB projection.
-    const projectionFields = [
-        "requestId",
-        "customerName",
-        "contactNumber",
-        "serviceType",
-        "description",
-        "requestDate",
-        "preferredDate",
-        "estimatedCost",
-        "technician",
-        "status",
-        "statusHistory",
-        "updateCount",
-        "createdAt",
-        "updatedAt"
-    ].join(",");
+    const [isEditingDetails, setIsEditingDetails] = useState(false);
+    const [editValues, setEditValues] = useState({
+        technician: "",
+        estimatedCost: ""
+    });
+    const [savingDetails, setSavingDetails] = useState(false);
 
-    // Fetch requests using all selected filters
+    // Fetch requests with filters, sorting, projection and limit
     const fetchRequests = async (
         searchValue = "",
-        filterValues = filters
+        filterValues = filters,
+        fieldsToShow = visibleFields
     ) => {
         try {
             setLoading(true);
             setError("");
 
+            const fields = [
+                ...new Set([
+                    "requestId",
+                    "status",
+                    ...fieldsToShow
+                ])
+            ].join(",");
+
             const data = await getAllRequests({
                 search: searchValue,
                 ...filterValues,
-                fields: projectionFields,
+                fields,
                 ...(pendingOnly && { status: "Pending" })
             });
 
             setRequests(data.data || []);
-        } catch (error) {
-            setError(error.message);
+
+        } catch (fetchError) {
+            setError(fetchError.message);
             setRequests([]);
+
         } finally {
             setLoading(false);
         }
     };
 
     useEffect(() => {
-        fetchRequests();
+        fetchRequests("", filters, visibleFields);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [pendingOnly]);
 
     // Search requests
     const handleSearch = (e) => {
         e.preventDefault();
-        fetchRequests(search.trim(), filters);
+        fetchRequests(search.trim(), filters, visibleFields);
     };
 
     const handleClear = () => {
         setSearch("");
-        fetchRequests("", filters);
+        fetchRequests("", filters, visibleFields);
     };
 
     // Update filter values
@@ -107,10 +133,10 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
         }));
     };
 
-    // Apply all filters together
+    // Apply all filters
     const handleApplyFilters = () => {
         setSelectedIds([]);
-        fetchRequests(search.trim(), filters);
+        fetchRequests(search.trim(), filters, visibleFields);
     };
 
     // Reset all filters
@@ -135,7 +161,37 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
         setSearch("");
         setSelectedIds([]);
 
-        fetchRequests("", defaultFilters);
+        fetchRequests("", defaultFilters, visibleFields);
+    };
+
+    // Handle selected projection fields
+    const handleVisibleFieldChange = (field) => {
+        setVisibleFields(previous => {
+            if (previous.includes(field)) {
+                return previous.filter(item => item !== field);
+            }
+
+            return [...previous, field];
+        });
+    };
+
+    const handleApplyFields = () => {
+        setShowFieldPicker(false);
+        setSelectedIds([]);
+
+        fetchRequests(search.trim(), filters, visibleFields);
+    };
+
+    const handleResetFields = () => {
+        setVisibleFields(DEFAULT_VISIBLE_FIELDS);
+        setShowFieldPicker(false);
+        setSelectedIds([]);
+
+        fetchRequests(
+            search.trim(),
+            filters,
+            DEFAULT_VISIBLE_FIELDS
+        );
     };
 
     // Delete one request
@@ -155,11 +211,11 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                 previous.filter(id => id !== selectedRequestId)
             );
 
-            await fetchRequests(search.trim(), filters);
+            await fetchRequests(search.trim(), filters, visibleFields);
             await onDataChange?.();
 
-        } catch (error) {
-            alert(error.message);
+        } catch (deleteError) {
+            alert(deleteError.message);
         }
     };
 
@@ -186,7 +242,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
         }
     };
 
-    // Delete multiple selected requests
+    // Bulk delete
     const handleBulkDelete = async () => {
         if (selectedIds.length === 0) return;
 
@@ -203,11 +259,11 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
             setSelectedIds([]);
 
-            await fetchRequests(search.trim(), filters);
+            await fetchRequests(search.trim(), filters, visibleFields);
             await onDataChange?.();
 
-        } catch (error) {
-            alert(error.message);
+        } catch (deleteError) {
+            alert(deleteError.message);
         }
     };
 
@@ -254,11 +310,11 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                 return updated;
             });
 
-            await fetchRequests(search.trim(), filters);
+            await fetchRequests(search.trim(), filters, visibleFields);
             await onDataChange?.();
 
-        } catch (error) {
-            alert(error.message);
+        } catch (updateError) {
+            alert(updateError.message);
         }
     };
 
@@ -269,17 +325,112 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                 status: newStatus
             });
 
-            await fetchRequests(search.trim(), filters);
+            await fetchRequests(search.trim(), filters, visibleFields);
             await onDataChange?.();
 
-        } catch (error) {
-            alert(error.message);
+        } catch (updateError) {
+            alert(updateError.message);
         }
     };
 
-    // View request details
-    const handleViewDetails = (request) => {
-        setSelectedRequest(request);
+    // View complete request details
+    const handleViewDetails = async (request) => {
+        try {
+            const result = await getRequestById(request.requestId);
+
+            setSelectedRequest(result.data || request);
+
+        } catch (detailError) {
+            alert(detailError.message);
+        }
+    };
+
+    // Start editing technician and cost
+    const startEditingDetails = () => {
+        setEditValues({
+            technician: selectedRequest.technician || "",
+            estimatedCost: selectedRequest.estimatedCost ?? ""
+        });
+
+        setIsEditingDetails(true);
+    };
+
+    const cancelEditingDetails = () => {
+        setIsEditingDetails(false);
+
+        setEditValues({
+            technician: selectedRequest?.technician || "",
+            estimatedCost: selectedRequest?.estimatedCost ?? ""
+        });
+    };
+
+    // Save technician and cost using existing $set API
+    const handleSaveDetails = async () => {
+        const technician = editValues.technician.trim();
+        const costText = editValues.estimatedCost;
+
+        if (costText === "" || costText === null || costText === undefined) {
+            alert("Please enter an estimated cost.");
+            return;
+        }
+
+        const estimatedCost = Number(costText);
+
+        if (!Number.isFinite(estimatedCost) || estimatedCost < 0) {
+            alert("Please enter a valid estimated cost.");
+            return;
+        }
+
+        try {
+            setSavingDetails(true);
+
+            const result = await updateRequest(
+                selectedRequest.requestId,
+                {
+                    technician,
+                    estimatedCost
+                }
+            );
+
+            setSelectedRequest(result.data || {
+                ...selectedRequest,
+                technician,
+                estimatedCost
+            });
+
+            setIsEditingDetails(false);
+
+            await fetchRequests(search.trim(), filters, visibleFields);
+            await onDataChange?.();
+
+        } catch (updateError) {
+            alert(updateError.message);
+
+        } finally {
+            setSavingDetails(false);
+        }
+    };
+
+    // Format values displayed in the table
+    const renderFieldValue = (request, field) => {
+        switch (field) {
+            case "requestDate":
+            case "createdAt":
+                return formatDate(request[field]);
+
+            case "technician":
+                return request.technician || "Not assigned";
+
+            case "estimatedCost":
+                return request.estimatedCost ?? "Not set";
+
+            default:
+                return request[field] ?? "—";
+        }
+    };
+
+    const getFieldLabel = (field) => {
+        return TABLE_FIELDS.find(item => item.key === field)?.label || field;
     };
 
     return (
@@ -295,27 +446,28 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                 <>
                     {/* Search */}
                     <form className="search-form" onSubmit={handleSearch}>
+
                         <input
                             type="text"
                             placeholder="Search Request ID or Customer Name..."
                             value={search}
-                            onChange={(e) => setSearch(e.target.value)}
+                            onChange={e => setSearch(e.target.value)}
                         />
 
-                        <button type="submit">
-                            Search
-                        </button>
+                        <button type="submit">Search</button>
 
                         <button type="button" onClick={handleClear}>
                             Clear
                         </button>
+
                     </form>
 
-                    {/* Unified filters */}
+                    {/* Filters */}
                     <div className="filters-container">
 
                         <div className="filter-group">
                             <label>Service Type</label>
+
                             <select
                                 name="serviceType"
                                 value={filters.serviceType}
@@ -333,6 +485,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
                         <div className="filter-group">
                             <label>Status</label>
+
                             <select
                                 name="status"
                                 value={filters.status}
@@ -349,6 +502,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
                         <div className="filter-group">
                             <label>Start Date</label>
+
                             <input
                                 type="date"
                                 name="startDate"
@@ -359,6 +513,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
                         <div className="filter-group">
                             <label>End Date</label>
+
                             <input
                                 type="date"
                                 name="endDate"
@@ -369,6 +524,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
                         <div className="filter-group">
                             <label>Minimum Cost</label>
+
                             <input
                                 type="number"
                                 name="minCost"
@@ -381,6 +537,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
                         <div className="filter-group">
                             <label>Maximum Cost</label>
+
                             <input
                                 type="number"
                                 name="maxCost"
@@ -393,6 +550,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
                         <div className="filter-group">
                             <label>Cost Above</label>
+
                             <input
                                 type="number"
                                 name="aboveCost"
@@ -405,6 +563,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
                         <div className="filter-group">
                             <label>Cost Below</label>
+
                             <input
                                 type="number"
                                 name="belowCost"
@@ -417,6 +576,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
                         <div className="filter-group">
                             <label>Exclude Status</label>
+
                             <select
                                 name="excludeStatus"
                                 value={filters.excludeStatus}
@@ -433,6 +593,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
                         <div className="filter-group">
                             <label>Previous Status</label>
+
                             <select
                                 name="historyStatus"
                                 value={filters.historyStatus}
@@ -449,6 +610,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
                         <div className="filter-group">
                             <label>Maximum Results</label>
+
                             <input
                                 type="number"
                                 name="limit"
@@ -462,11 +624,13 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
                         <div className="filter-group">
                             <label>Sort By</label>
+
                             <select
                                 name="sortBy"
                                 value={filters.sortBy}
                                 onChange={handleFilterChange}
                             >
+                                <option value="createdAt">Date Created</option>
                                 <option value="estimatedCost">Estimated Cost</option>
                                 <option value="requestDate">Date Requested</option>
                                 <option value="updateCount">Update Count</option>
@@ -475,6 +639,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
 
                         <div className="filter-group">
                             <label>Order</label>
+
                             <select
                                 name="order"
                                 value={filters.order}
@@ -485,9 +650,76 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                             </select>
                         </div>
 
+                        {/* Select Fields */}
+                        <div className="filter-group field-picker-group">
+
+                            <label>Select Fields</label>
+
+                            <button
+                                type="button"
+                                className="field-picker-trigger"
+                                onClick={() =>
+                                    setShowFieldPicker(previous => !previous)
+                                }
+                                aria-expanded={showFieldPicker}
+                            >
+                                Choose fields ({visibleFields.length})
+                            </button>
+
+                            {showFieldPicker && (
+                                <div className="field-picker-panel">
+
+                                    <label className="field-picker-option">
+                                        <input
+                                            type="checkbox"
+                                            checked
+                                            disabled
+                                        />
+                                        Request ID (required)
+                                    </label>
+
+                                    {TABLE_FIELDS.map(field => (
+                                        <label
+                                            className="field-picker-option"
+                                            key={field.key}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={visibleFields.includes(field.key)}
+                                                onChange={() =>
+                                                    handleVisibleFieldChange(field.key)
+                                                }
+                                            />
+
+                                            {field.label}
+                                        </label>
+                                    ))}
+
+                                    <div className="field-picker-actions">
+
+                                        <button
+                                            type="button"
+                                            onClick={handleApplyFields}
+                                        >
+                                            Apply
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={handleResetFields}
+                                        >
+                                            Reset
+                                        </button>
+
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
                     </div>
 
                     <div className="filter-actions">
+
                         <button
                             type="button"
                             onClick={handleApplyFilters}
@@ -501,6 +733,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                         >
                             Reset Filters
                         </button>
+
                     </div>
                 </>
             )}
@@ -508,19 +741,23 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
             {/* Loading and error messages */}
             {loading ? (
                 <p>Loading requests...</p>
+
             ) : error ? (
                 <p>{error}</p>
+
             ) : requests.length === 0 ? (
                 <p>
                     {pendingOnly
                         ? "No pending maintenance requests."
                         : "No matching maintenance requests found."}
                 </p>
+
             ) : (
                 <>
-                    {/* Bulk delete action */}
+                    {/* Bulk delete */}
                     {!pendingOnly && (
                         <div className="bulk-actions">
+
                             <button
                                 type="button"
                                 className="bulk-delete-btn"
@@ -530,15 +767,18 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                                 <span aria-hidden="true">🗑</span>
                                 Delete Selected ({selectedIds.length})
                             </button>
+
                         </div>
                     )}
 
                     {/* Requests table */}
                     <div className="table-wrapper">
+
                         <table className="requests-table">
 
                             <thead>
                                 <tr>
+
                                     {!pendingOnly && (
                                         <th>
                                             <input
@@ -556,19 +796,21 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                                     )}
 
                                     <th>Request ID</th>
-                                    <th>Customer</th>
-                                    <th>Service</th>
-                                    <th>Request Date</th>
-                                    <th>Technician</th>
-                                    <th>Estimated Cost</th>
-                                    <th>Status</th>
+
+                                    {visibleFields.map(field => (
+                                        <th key={field}>
+                                            {getFieldLabel(field)}
+                                        </th>
+                                    ))}
+
                                     <th>Action</th>
+
                                 </tr>
                             </thead>
 
                             <tbody>
                                 {requests.map(request => (
-                                    <tr key={request._id}>
+                                    <tr key={request._id || request.requestId}>
 
                                         {!pendingOnly && (
                                             <td>
@@ -592,84 +834,77 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                                             </button>
                                         </td>
 
-                                        <td>{request.customerName}</td>
-                                        <td>{request.serviceType}</td>
+                                        {visibleFields.map(field => (
+                                            <td key={field}>
+
+                                                {field === "status" ? (
+                                                    request.status === "Pending" ? (
+                                                        <span>Pending</span>
+                                                    ) : (
+                                                        <select
+                                                            value={request.status || ""}
+                                                            onChange={e =>
+                                                                handleStatusUpdate(
+                                                                    request.requestId,
+                                                                    e.target.value
+                                                                )
+                                                            }
+                                                        >
+                                                            <option value="Assigned">Assigned</option>
+                                                            <option value="In Progress">In Progress</option>
+                                                            <option value="Completed">Completed</option>
+                                                            <option value="Cancelled">Cancelled</option>
+                                                        </select>
+                                                    )
+
+                                                ) : field === "technician" && pendingOnly ? (
+                                                    <input
+                                                        type="text"
+                                                        placeholder="Technician name"
+                                                        value={
+                                                            assignments[request.requestId]?.technician || ""
+                                                        }
+                                                        onChange={e =>
+                                                            handleAssignmentChange(
+                                                                request.requestId,
+                                                                "technician",
+                                                                e.target.value
+                                                            )
+                                                        }
+                                                    />
+
+                                                ) : field === "estimatedCost" && pendingOnly ? (
+                                                    <input
+                                                        type="number"
+                                                        min="0"
+                                                        placeholder="Estimated cost"
+                                                        value={
+                                                            assignments[request.requestId]?.estimatedCost ?? ""
+                                                        }
+                                                        onChange={e =>
+                                                            handleAssignmentChange(
+                                                                request.requestId,
+                                                                "estimatedCost",
+                                                                e.target.value
+                                                            )
+                                                        }
+                                                    />
+
+                                                ) : (
+                                                    renderFieldValue(request, field)
+                                                )}
+
+                                            </td>
+                                        ))}
 
                                         <td>
-                                            {request.requestDate
-                                                ? new Date(request.requestDate).toLocaleDateString()
-                                                : "Not available"}
-                                        </td>
 
-                                        <td>
-                                            {pendingOnly ? (
-                                                <input
-                                                    type="text"
-                                                    placeholder="Technician name"
-                                                    value={
-                                                        assignments[request.requestId]?.technician || ""
-                                                    }
-                                                    onChange={(e) =>
-                                                        handleAssignmentChange(
-                                                            request.requestId,
-                                                            "technician",
-                                                            e.target.value
-                                                        )
-                                                    }
-                                                />
-                                            ) : (
-                                                request.technician || "Not assigned"
-                                            )}
-                                        </td>
-
-                                        <td>
-                                            {pendingOnly ? (
-                                                <input
-                                                    type="number"
-                                                    min="0"
-                                                    placeholder="Estimated cost"
-                                                    value={
-                                                        assignments[request.requestId]?.estimatedCost ?? ""
-                                                    }
-                                                    onChange={(e) =>
-                                                        handleAssignmentChange(
-                                                            request.requestId,
-                                                            "estimatedCost",
-                                                            e.target.value
-                                                        )
-                                                    }
-                                                />
-                                            ) : (
-                                                request.estimatedCost ?? "Not set"
-                                            )}
-                                        </td>
-
-                                        <td>
-                                            {request.status === "Pending" ? (
-                                                <span>Pending</span>
-                                            ) : (
-                                                <select
-                                                    value={request.status}
-                                                    onChange={(e) =>
-                                                        handleStatusUpdate(
-                                                            request.requestId,
-                                                            e.target.value
-                                                        )
-                                                    }
-                                                >
-                                                    <option value="Assigned">Assigned</option>
-                                                    <option value="In Progress">In Progress</option>
-                                                    <option value="Completed">Completed</option>
-                                                    <option value="Cancelled">Cancelled</option>
-                                                </select>
-                                            )}
-                                        </td>
-
-                                        <td>
                                             {pendingOnly && (
                                                 <button
                                                     className="pending-assign-btn"
-                                                    onClick={() => handleAssign(request.requestId)}
+                                                    onClick={() =>
+                                                        handleAssign(request.requestId)
+                                                    }
                                                 >
                                                     Assign
                                                 </button>
@@ -683,6 +918,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                                             >
                                                 Delete
                                             </button>
+
                                         </td>
 
                                     </tr>
@@ -697,6 +933,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
             {/* Individual delete confirmation modal */}
             {showDeleteModal && (
                 <div className="modal-overlay">
+
                     <div className="delete-modal">
 
                         <div className="modal-icon">!</div>
@@ -710,6 +947,7 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                         </p>
 
                         <div className="modal-actions">
+
                             <button
                                 className="cancel-btn"
                                 onClick={cancelDelete}
@@ -723,8 +961,8 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                             >
                                 Delete Request
                             </button>
-                        </div>
 
+                        </div>
                     </div>
                 </div>
             )}
@@ -732,17 +970,23 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
             {/* Request details modal */}
             {selectedRequest && (
                 <div className="modal-overlay">
+
                     <div className="details-modal">
 
                         <div className="details-header">
+
                             <h2>Request Details</h2>
 
                             <button
                                 className="details-close-btn"
-                                onClick={() => setSelectedRequest(null)}
+                                onClick={() => {
+                                    setSelectedRequest(null);
+                                    setIsEditingDetails(false);
+                                }}
                             >
                                 ×
                             </button>
+
                         </div>
 
                         <div className="details-content">
@@ -768,41 +1012,129 @@ function RequestTable({ pendingOnly = false, onDataChange }) {
                             </p>
 
                             <div className="description-box">
+
                                 <strong>Problem Description</strong>
+
                                 <p>
                                     {selectedRequest.description ||
                                         "No description provided."}
                                 </p>
+
                             </div>
 
                             <p>
                                 <strong>Request Date:</strong>{" "}
-                                {selectedRequest.requestDate
-                                    ? new Date(selectedRequest.requestDate).toLocaleDateString()
-                                    : "Not available"}
+                                {formatDate(selectedRequest.requestDate)}
                             </p>
 
                             <p>
                                 <strong>Preferred Date:</strong>{" "}
                                 {selectedRequest.preferredDate
-                                    ? new Date(selectedRequest.preferredDate).toLocaleDateString()
+                                    ? formatDate(selectedRequest.preferredDate)
                                     : "Not specified"}
                             </p>
 
-                            <p>
-                                <strong>Technician:</strong>{" "}
-                                {selectedRequest.technician || "Not assigned"}
-                            </p>
+                            {isEditingDetails ? (
+                                <div className="details-edit-form">
 
-                            <p>
-                                <strong>Estimated Cost:</strong>{" "}
-                                {selectedRequest.estimatedCost ?? "Not set"}
-                            </p>
+                                    <div className="details-edit-group">
 
-                            <p>
-                                <strong>Status:</strong>{" "}
-                                {selectedRequest.status}
-                            </p>
+                                        <label htmlFor="edit-technician">
+                                            Technician
+                                        </label>
+
+                                        <input
+                                            id="edit-technician"
+                                            type="text"
+                                            value={editValues.technician}
+                                            onChange={e =>
+                                                setEditValues(previous => ({
+                                                    ...previous,
+                                                    technician: e.target.value
+                                                }))
+                                            }
+                                            placeholder="Technician name"
+                                        />
+
+                                    </div>
+
+                                    <div className="details-edit-group">
+
+                                        <label htmlFor="edit-estimated-cost">
+                                            Estimated Cost
+                                        </label>
+
+                                        <input
+                                            id="edit-estimated-cost"
+                                            type="number"
+                                            min="0"
+                                            value={editValues.estimatedCost}
+                                            onChange={e =>
+                                                setEditValues(previous => ({
+                                                    ...previous,
+                                                    estimatedCost: e.target.value
+                                                }))
+                                            }
+                                            placeholder="Estimated cost"
+                                        />
+
+                                    </div>
+
+                                    <div className="details-edit-actions">
+
+                                        <button
+                                            type="button"
+                                            className="cancel-btn"
+                                            onClick={cancelEditingDetails}
+                                            disabled={savingDetails}
+                                        >
+                                            Cancel
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            className="pending-assign-btn"
+                                            onClick={handleSaveDetails}
+                                            disabled={savingDetails}
+                                        >
+                                            {savingDetails
+                                                ? "Saving..."
+                                                : "Save Changes"}
+                                        </button>
+
+                                    </div>
+                                </div>
+
+                            ) : (
+                                <>
+                                    <p>
+                                        <strong>Technician:</strong>{" "}
+                                        {selectedRequest.technician || "Not assigned"}
+                                    </p>
+
+                                    <p>
+                                        <strong>Estimated Cost:</strong>{" "}
+                                        {selectedRequest.estimatedCost ?? "Not set"}
+                                    </p>
+
+                                    <p>
+                                        <strong>Status:</strong>{" "}
+                                        {selectedRequest.status}
+                                    </p>
+
+                                    <div className="details-edit-actions">
+
+                                        <button
+                                            type="button"
+                                            className="pending-assign-btn"
+                                            onClick={startEditingDetails}
+                                        >
+                                            Edit Technician / Cost
+                                        </button>
+
+                                    </div>
+                                </>
+                            )}
 
                         </div>
                     </div>
